@@ -23,6 +23,11 @@ const (
 	CodePayloadTooLarge  = "PAYLOAD_TOO_LARGE"
 	CodeUnsupportedMedia = "UNSUPPORTED_MEDIA_TYPE"
 	CodeInternal         = "INTERNAL_ERROR"
+
+	// Added in Phase B (authentication).
+	CodeEmailTaken         = "EMAIL_TAKEN"
+	CodeInvalidCredentials = "INVALID_CREDENTIALS"
+	CodeRateLimited        = "RATE_LIMITED"
 )
 
 // MaxJSONBodyBytes limits ordinary JSON request bodies (PDF uploads use their own limit).

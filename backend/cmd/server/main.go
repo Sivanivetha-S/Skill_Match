@@ -1,18 +1,31 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"time"
 
+	"skillmatch/internal/auth"
+	"skillmatch/internal/cleanup"
 	"skillmatch/internal/config"
 	"skillmatch/internal/database"
-	"skillmatch/internal/handlers"
 	"skillmatch/internal/middleware"
 )
 
 func main() {
+	// Development convenience: read backend/.env if it exists. Real environment
+	// variables take priority over the file.
+	if err := config.LoadDotEnv(".env"); err != nil {
+		log.Fatalf("read .env: %v", err)
+	}
 	cfg := config.Load()
+
+	// Refuse to start without a strong JWT secret. There is no built-in default.
+	tokens, err := auth.NewTokenManager(cfg.JWTSecret, auth.TokenTTL)
+	if err != nil {
+		log.Fatalf("auth: %v", err)
+	}
 
 	db, err := database.Connect(cfg.DatabasePath)
 	if err != nil {
@@ -25,14 +38,22 @@ func main() {
 	}
 	log.Printf("database ready at %s", cfg.DatabasePath)
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", handlers.Health(db))
+	authService, err := auth.NewService(auth.NewStore(db), tokens, auth.BcryptCost)
+	if err != nil {
+		log.Fatalf("auth: %v", err)
+	}
 
-	// Middleware order: the first one listed is the outermost layer.
-	// Logging wraps CORS so rejected preflight requests are logged too.
-	var handler http.Handler = mux
-	handler = middleware.CORS(cfg.AllowedOrigins)(handler)
-	handler = middleware.Logging(log.Default())(handler)
+	// Delete expired guest data now and then every hour.
+	go cleanup.Run(context.Background(), db, time.Hour, auth.GuestRetention, log.Default())
+
+	handler := newRouter(routerDeps{
+		DB:          db,
+		Config:      cfg,
+		Auth:        authService,
+		Tokens:      tokens,
+		AuthLimiter: middleware.NewRateLimiter(10, 15*time.Minute), // design: 10 per 15 minutes
+		Logger:      log.Default(),
+	})
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
